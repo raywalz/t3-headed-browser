@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0 (2026-12-11)
+
+- `install --virtual-authenticator` keeps WebAuthn on and opens a DevTools port on 127.0.0.1, written to the profile's `DevToolsActivePort`. A separate program, such as a password manager bridge, can attach a virtual authenticator to each tab there, so sites can use passkeys without the browser's own dialog, which the panel can't show. Off by default; `status` shows it, and `T3_HEADED_BROWSER_AUTHENTICATOR=` turns it off per launch.
+
 ## 0.3.0 (2026-11-19)
 
 - The panel reports `Google Chrome`, not `Brave`, in the brands a site reads. Brave's user agent already looked like Chrome, but `Sec-CH-UA` and `navigator.brave` still gave it away, and Brave is missing from the browser list Microsoft Conditional Access lets through. A small extension, loaded for the panel only, swaps the brand in `sec-ch-ua`, `sec-ch-ua-full-version-list` and `navigator.userAgentData`, and hides `navigator.brave`. `install --brand brave` keeps the browser's own brand; `--brand chrome` is the default and the `T3_HEADED_BROWSER_BRAND` variable overrides it per launch.

@@ -11,7 +11,7 @@
 # https://github.com/Tarsow/t3-headed-browser
 set -euo pipefail
 
-version=0.3.0
+version=0.4.0
 t3_home="${T3CODE_HOME:-$HOME/.t3}"
 root="$t3_home/tools/chrome-headless-shell"
 config="${XDG_CONFIG_HOME:-$HOME/.config}/t3-headed-browser/config"
@@ -36,6 +36,7 @@ Usage: t3-headed-browser <command> [options]
 Commands:
   install [--browser PATH] [--display :N] [--gpu | --gpu=NODE | --no-gpu]
               [--brand chrome | --brand brave]
+              [--virtual-authenticator | --no-virtual-authenticator]
               Swap every installed T3 server browser for the shim. Options are
               saved to $config
               and reused on later runs. Defaults: the first browser found
@@ -44,6 +45,10 @@ Commands:
               DRI render node NODE (default: the first /dev/dri/renderD*).
               --brand chrome reports Google Chrome in the brands a site reads
               (the default), --brand brave reports the browser's own brand.
+              --virtual-authenticator keeps WebAuthn on and opens a DevTools
+              port on 127.0.0.1 (written to the profile's DevToolsActivePort),
+              so a program such as a password manager bridge can attach a
+              virtual authenticator to each tab. Off by default.
   uninstall   Put the original chrome-headless-shell binaries back.
   status      Show the configuration and each installed shell's state.
   version     Print the version.
@@ -56,7 +61,7 @@ die() {
 }
 
 read_config() {
-  browser="" display=":99" gpu="" brand=chrome
+  browser="" display=":99" gpu="" brand=chrome authenticator=""
   [ -r "$config" ] || return 0
   local key value
   while IFS='=' read -r key value; do
@@ -65,13 +70,14 @@ read_config() {
       display) display=$value ;;
       gpu) gpu=$value ;;
       brand) brand=$value ;;
+      authenticator) authenticator=$value ;;
     esac
   done <"$config"
 }
 
 write_config() {
   mkdir -p "$(dirname "$config")"
-  printf 'browser=%s\ndisplay=%s\ngpu=%s\nbrand=%s\n' "$browser" "$display" "$gpu" "$brand" >"$config"
+  printf 'browser=%s\ndisplay=%s\ngpu=%s\nbrand=%s\nauthenticator=%s\n' "$browser" "$display" "$gpu" "$brand" "$authenticator" >"$config"
 }
 
 detect_browser() {
@@ -114,6 +120,8 @@ shim() {
   # shellcheck disable=SC2016
   printf 'brand=${T3_HEADED_BROWSER_BRAND:-%q}\n' "$brand"
   # shellcheck disable=SC2016
+  printf 'authenticator=${T3_HEADED_BROWSER_AUTHENTICATOR-%q}\n' "$authenticator"
+  # shellcheck disable=SC2016
   printf 'ext=%q\n' "$extension"
   cat <<'SHIM'
 # T3 Code launches this file as its headless server browser. Run a full, headed
@@ -144,14 +152,22 @@ for arg in "$@"; do
     --user-data-dir=*) profile=${arg#*=} ;;
     --no-startup-window) windowless=1 ;;
     # Chromium keeps only the last copy of a switch, so merge into Playwright's.
-    --disable-blink-features=*) arg="$arg,WebAuth" blink=1 ;;
+    --disable-blink-features=*) [ -z "$authenticator" ] && arg="$arg,WebAuth"; blink=1 ;;
   esac
   args+=("$arg")
 done
 [ -n "$hw" ] && args+=(--use-gl=angle --use-angle=gl-egl)
 # A headed browser shows its own passkey prompt, which the panel can't show and
 # which blocks the page. Without WebAuthn, sites offer other sign-in methods.
-[ -n "$blink" ] || args+=(--disable-blink-features=WebAuth)
+# With a virtual authenticator, an outside program attaches one to each tab over
+# a local DevTools port, and the browser then shows no prompt of its own. Port 0
+# picks a free port on 127.0.0.1 and writes it to DevToolsActivePort in the
+# profile.
+if [ -n "$authenticator" ]; then
+  args+=(--remote-debugging-port=0)
+elif [ -z "$blink" ]; then
+  args+=(--disable-blink-features=WebAuth)
+fi
 # Report Google Chrome in the brands a site can read. Brave is missing from
 # Microsoft's supported-browser list for Conditional Access, and its client
 # hints still say Brave even though its user agent already looks like Chrome.
@@ -320,6 +336,8 @@ cmd_install() {
       --no-gpu) gpu=""; shift ;;
       --brand) [ $# -ge 2 ] || die "--brand needs chrome or brave"; brand=$2; shift 2 ;;
       --brand=*) brand=${1#*=}; shift ;;
+      --virtual-authenticator) authenticator=devtools; shift ;;
+      --no-virtual-authenticator) authenticator=""; shift ;;
       *) die "unknown option: $1" ;;
     esac
   done
@@ -382,6 +400,8 @@ cmd_status() {
   else echo "gpu: $gpu (not accessible; using SwiftShader)"; fi
   if [ "$brand" = chrome ]; then echo "brand: Google Chrome (Brave's own brand is hidden)"
   else echo "brand: the browser's own"; fi
+  if [ -n "$authenticator" ]; then echo "webauthn: on, virtual authenticator over a local DevTools port"
+  else echo "webauthn: off"; fi
   local exe found=""
   while IFS= read -r exe; do
     found=1
