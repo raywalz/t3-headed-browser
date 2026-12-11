@@ -49,6 +49,7 @@ rm ~/.local/bin/t3-headed-browser ~/.config/systemd/user/t3-headed-browser.{path
 - The brand swap only changes what a site sees, not what the device is. A policy that demands a managed device, such as Microsoft's Conditional Access on a Linux box, still sees an unregistered machine.
 - Isolated and incognito tabs in the panel keep the browser's own brand; Chromium gives extensions no incognito context there.
 - This is unofficial. It relies on T3 checking only that its pinned browser path is an executable file. A change in T3 could break it. If the browser or the display is missing, the shim falls back to the original shell, so the panel keeps working, but headless again.
+- Passkeys are off: the browser's own passkey dialog can't be shown in the panel. `install --virtual-authenticator` turns WebAuthn back on for use with a program that supplies passkeys over DevTools; see [how it works](docs/how-it-works.md).
 - A visible browser uses more memory than the headless shell.
 
 ## More

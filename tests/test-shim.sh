@@ -134,6 +134,19 @@ check "brand brave drops the extension flags" 'grep -q "^BROWSER DISPLAY=:99 --n
 T3_HEADED_BROWSER_BRAND=chrome run_shim --headless --no-startup-window --disable-gpu
 check "the brand can be overridden per launch" 'grep -q -- "--disable-extensions-except=$ext" "$log"'
 "$tool" install --brand chrome >/dev/null 2>&1
+
+echo "# virtual authenticator"
+out=$("$tool" install --virtual-authenticator 2>&1)
+check "install --virtual-authenticator saves it" 'grep -qx "authenticator=devtools" "$XDG_CONFIG_HOME/t3-headed-browser/config"'
+check "status shows webauthn on" '[[ $("$tool" status) == *"webauthn: on"* ]]'
+run_shim --headless --no-startup-window --disable-gpu
+check "virtual authenticator keeps WebAuthn and opens a DevTools port" 'grep -q "^BROWSER DISPLAY=:99 --no-startup-window --disable-gpu --remote-debugging-port=0 --disable-extensions-except=$ext --load-extension=$ext$" "$log"'
+run_shim --headless --no-startup-window --disable-blink-features=AutomationControlled
+check "virtual authenticator leaves Playwright's blink features alone" 'grep -q "^BROWSER DISPLAY=:99 --no-startup-window --disable-blink-features=AutomationControlled --remote-debugging-port=0 --disable-extensions-except=$ext --load-extension=$ext$" "$log"'
+T3_HEADED_BROWSER_AUTHENTICATOR= run_shim --headless --no-startup-window
+check "an empty T3_HEADED_BROWSER_AUTHENTICATOR turns it off" 'grep -q "^BROWSER DISPLAY=:99 --no-startup-window --disable-blink-features=WebAuth --disable-extensions-except=$ext --load-extension=$ext$" "$log"'
+"$tool" install --no-virtual-authenticator >/dev/null 2>&1
+check "install --no-virtual-authenticator turns it off" 'grep -qx "authenticator=" "$XDG_CONFIG_HOME/t3-headed-browser/config" && [[ $("$tool" status) == *"webauthn: off"* ]]'
 x11_down
 
 echo "# restart"

@@ -65,6 +65,10 @@ A full Chromium build passes, and the headless shell doesn't. This tool runs the
 
    Two limits: T3's isolated and incognito tabs run in a throwaway context, which Chromium does not give extensions, so they stay Brave; and this only changes the browser a site sees, not the device. Microsoft still sees an unregistered Linux device, which no browser setting can claim.
 
+8. **Virtual authenticator** (optional, `install --virtual-authenticator`). By default the shim adds `WebAuth` to `--disable-blink-features`: a headed browser shows its own passkey dialog, which the panel can't display, and the page waits on it. With this option the shim keeps WebAuthn and adds `--remote-debugging-port=0` instead. Chromium picks a free port on 127.0.0.1 and writes it, with the browser's WebSocket path, to `DevToolsActivePort` in the profile directory. A separate program can then connect and use the DevTools `WebAuthn` domain to attach a virtual authenticator to each tab (`Target.setAutoAttach` with `waitForDebuggerOnStart`, so a page never runs before its authenticator exists). Requests go to that authenticator with no browser UI. A password manager bridge, for example, can load its passkeys into it.
+
+   Without such a program, a page that asks for a passkey gets the browser's own dialog, which blocks it. Only turn this on with a bridge running. Any local process running as the same user can drive the browser through the port; that user can already read the profile, so it adds no new access on a single-user machine. Playwright's `--remote-debugging-pipe` keeps working alongside the port. `T3_HEADED_BROWSER_AUTHENTICATOR=` (empty) turns it off per launch.
+
 The shim receives Playwright's `--remote-debugging-pipe` file descriptors (3 and 4) and passes them on unchanged. The second invocation runs with them closed.
 
 ## Staying applied after T3 updates
@@ -83,7 +87,8 @@ The path unit watches `linux64`; on ARM64 hosts, change it to `linux-arm64`. It 
 | X display | `install --display :N`. Saved as `display=`; the default is `:99`. |
 | GPU | `install --gpu` (first `/dev/dri/renderD*`), `--gpu=NODE`, or `--no-gpu`. Saved as `gpu=`; empty means off, the default. |
 | Brand | `install --brand chrome` (default) or `--brand brave`. Saved as `brand=`. |
-| Per-launch override | The environment variables `T3_HEADED_BROWSER`, `T3_HEADED_BROWSER_DISPLAY`, `T3_HEADED_BROWSER_BRAND` and `T3_HEADED_BROWSER_GPU` (empty turns the GPU off), read by the shim at launch time. They must be set in the T3 service's environment. |
+| Virtual authenticator | `install --virtual-authenticator` or `--no-virtual-authenticator` (default). Saved as `authenticator=devtools`, or empty for off. |
+| Per-launch override | The environment variables `T3_HEADED_BROWSER`, `T3_HEADED_BROWSER_DISPLAY`, `T3_HEADED_BROWSER_BRAND`, `T3_HEADED_BROWSER_GPU` and `T3_HEADED_BROWSER_AUTHENTICATOR` (empty turns either off), read by the shim at launch time. They must be set in the T3 service's environment. |
 | T3 home | `T3CODE_HOME`, default `~/.t3`. |
 
 Point `--browser` at the real binary, such as `/opt/google/chrome/chrome` or `/opt/brave.com/brave/brave`, rather than at a launcher script in `/usr/bin`. The shim then watches the browser's own PID. A launcher that runs the browser as a child process still works. Snap-packaged browsers are untested.
@@ -98,4 +103,5 @@ After changing the configuration, run `t3-headed-browser install` again. Shims t
 - **Profile from a newer browser.** T3's profiles live in `~/.t3/userdata/server-browser/profiles/`. If the browser you configured is older than the Chromium that last wrote a profile, it may refuse that profile. Back the profile up first, then move it aside or use a newer browser.
 - **WebGL still reports SwiftShader with `--gpu`.** Check `t3-headed-browser status`. The T3 service user needs read and write access to the render node: add it to the `render` group (`sudo usermod -aG render $USER`, then restart T3) rather than relying on the desktop seat ACL. Then stop the running browser so the next tab relaunches through the shim.
 - **A site still sees Brave.** The brand extension lives in `${XDG_CONFIG_HOME:-~/.config}/t3-headed-browser/extension` and is written by `install`. If it is missing, or you set `--brand brave`, the panel reports the browser's own brand. Isolated and incognito tabs always do. Then run `t3-headed-browser install` and open a new tab.
+- **A passkey prompt blocks the page.** With `--virtual-authenticator`, the program that attaches authenticators isn't running or isn't connected. Start it, or run `install --no-virtual-authenticator`.
 - **Re-application log.** Run `journalctl --user -u t3-headed-browser.service`.
