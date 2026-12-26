@@ -226,7 +226,8 @@ restart_browser() {
     $(pgrep -u "$(id -u)" -x "$(basename "$browser")" || true); do
     cmd=$(tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null) || continue
     grep -q '^--type=' <<<"$cmd" && continue
-    exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
+    # Unreadable for a sandboxed helper of a browser the user has open.
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || exe=""
     if [ "$exe" != "$1" ] && ! grep -q -- "--user-data-dir=$t3_home/userdata/server-browser/" <<<"$cmd"; then
       continue
     fi
