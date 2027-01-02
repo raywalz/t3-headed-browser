@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1 (2027-01-01)
+
+- The shim drops T3's `--user-agent` for the headed browser, which already reports a normal one. T3 builds that switch from its own pinned version, so it could disagree with the browser's real version, and it blanked the full version and architecture in the client hints of cross-site frames and service workers. The headless fallback still gets it.
+- `install` no longer stops a running headed browser when nothing changed, so a T3 update doesn't close open tabs or drop session cookies. It still does when the settings, the shim or the loaded brand extension changed.
+
 ## 0.4.0 (2026-12-11)
 
 - `install --virtual-authenticator` keeps WebAuthn on and opens a DevTools port on 127.0.0.1, written to the profile's `DevToolsActivePort`. A separate program, such as a password manager bridge, can attach a virtual authenticator to each tab there, so sites can use passkeys without the browser's own dialog, which the panel can't show. Off by default; `status` shows it, and `T3_HEADED_BROWSER_AUTHENTICATOR=` turns it off per launch.

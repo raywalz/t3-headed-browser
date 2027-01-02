@@ -11,7 +11,7 @@
 # https://github.com/Tarsow/t3-headed-browser
 set -euo pipefail
 
-version=0.4.0
+version=0.4.1
 t3_home="${T3CODE_HOME:-$HOME/.t3}"
 root="$t3_home/tools/chrome-headless-shell"
 config="${XDG_CONFIG_HOME:-$HOME/.config}/t3-headed-browser/config"
@@ -148,6 +148,10 @@ args=() profile="" windowless="" blink=""
 for arg in "$@"; do
   case $arg in
     --headless | --headless=* | --hide-scrollbars) continue ;;
+    # T3 hides "HeadlessChrome" behind a user agent built from its own pinned
+    # version. A headed browser doesn't need it: the version can be wrong, and the
+    # switch blanks the full version and architecture in the client hints.
+    --user-agent=*) continue ;;
     --disable-gpu | --enable-unsafe-swiftshader | --use-angle=* | --use-gl=*) [ -n "$hw" ] && continue ;;
     --user-data-dir=*) profile=${arg#*=} ;;
     --no-startup-window) windowless=1 ;;
@@ -217,19 +221,20 @@ SHIM
 
 # T3 launches a freshly installed shell straight away, usually before the shim
 # lands, and keeps the first browser it started for later tabs. Stop a browser
-# that still runs with the old shim or with the original shell, so T3's next tab
-# starts through the new one. Only this T3's own profile directory is touched,
-# never a browser the user opened.
+# that runs the original shell $1, so T3's next tab starts through the shim. With
+# a non-empty $2, also stop the headed browsers on this T3's own profiles, which
+# still run with the old settings. A browser the user opened is never touched.
 restart_browser() {
   local pid exe cmd
   for pid in $(pgrep -u "$(id -u)" -f chrome-headless-shell || true) \
     $(pgrep -u "$(id -u)" -x "$(basename "$browser")" || true); do
-    cmd=$(tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null) || continue
+    cmd=$(tr '\0' '\n' 2>/dev/null <"/proc/$pid/cmdline") || continue
     grep -q '^--type=' <<<"$cmd" && continue
     # Unreadable for a sandboxed helper of a browser the user has open.
     exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || exe=""
-    if [ "$exe" != "$1" ] && ! grep -q -- "--user-data-dir=$t3_home/userdata/server-browser/" <<<"$cmd"; then
-      continue
+    if [ -z "$exe" ] || [ "$exe" != "$1" ]; then
+      [ -n "$2" ] || continue
+      grep -q -- "--user-data-dir=$t3_home/userdata/server-browser/" <<<"$cmd" || continue
     fi
     kill -TERM "$pid" 2>/dev/null && echo "stopped browser $pid; T3 relaunches it through the shim"
   done
@@ -324,6 +329,13 @@ EOF
 EOF
 }
 
+# What a running browser was started with, apart from the shim itself. The
+# extension counts only when it is loaded.
+settings_in_use() {
+  cat "$config" 2>/dev/null || true
+  [ "$brand" != chrome ] || cat "$extension"/* 2>/dev/null || true
+}
+
 cmd_install() {
   read_config
   while [ $# -gt 0 ]; do
@@ -355,28 +367,42 @@ cmd_install() {
     chrome | brave) ;;
     *) die "brand must be chrome or brave, got '$brand'" ;;
   esac
+  # Restarting the browser closes every open tab and drops session cookies, and
+  # the path unit runs install after every T3 update, so only do it for a change
+  # the running browser would notice.
+  local before changed=""
+  before=$(settings_in_use)
   write_config
   write_extension
+  [ "$(settings_in_use)" = "$before" ] || changed=1
   [ -z "$gpu" ] || { [ -r "$gpu" ] && [ -w "$gpu" ]; } || echo "warning: $gpu isn't readable and writable by $(id -un); the shim keeps software rendering until it is (add the user to the render group)" >&2
   display_up || echo "warning: no X server on $display yet; the shim uses the headless shell until one runs" >&2
 
-  local exe found=""
+  local exe found="" stale=()
   while IFS= read -r exe; do
     found=1
     if is_shim "$exe"; then
+      # A shell that fell back to headless is worth replacing once the display is up.
+      if display_up; then stale+=("$exe.real"); fi
       shim >"$exe.new"
       chmod 755 "$exe.new"
-      # Shims only apply at launch, so stop a browser that runs an older one.
+      if cmp -s "$exe.new" "$exe"; then
+        rm -f "$exe.new"
+        continue
+      fi
       mv -f "$exe.new" "$exe"
-      restart_browser "$exe.real"
+      changed=1
       continue
     fi
     mv "$exe" "$exe.real"
     shim >"$exe"
     chmod 755 "$exe"
     echo "shimmed $exe"
-    restart_browser "$exe.real"
+    stale+=("$exe.real")
   done < <(shells)
+  # Without a stale shell there is still the headed browser to stop.
+  [ -z "$changed" ] || [ "${#stale[@]}" -gt 0 ] || stale=("")
+  for exe in ${stale[@]+"${stale[@]}"}; do restart_browser "$exe" "$changed"; done
   [ -n "$found" ] || echo "no T3 server browser under $root yet; run install again after T3 downloads it"
 }
 

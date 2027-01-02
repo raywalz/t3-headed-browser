@@ -36,7 +36,7 @@ A full Chromium build passes, and the headless shell doesn't. This tool runs the
 
 1. **Version checks.** For `--version`, it runs the original binary.
 2. **Fallback.** If the browser isn't executable, or there is no X socket for the display (`/tmp/.X11-unix/X<N>`), it runs the original binary with the original arguments. The panel then keeps working, headless.
-3. **Flag cleanup.** Otherwise it drops `--headless`, `--headless=*` and `--hide-scrollbars`, sets `DISPLAY`, and sets `XAUTHORITY` (default `~/.Xauthority`).
+3. **Flag cleanup.** Otherwise it drops `--headless`, `--headless=*`, `--hide-scrollbars` and `--user-agent=*`, sets `DISPLAY`, and sets `XAUTHORITY` (default `~/.Xauthority`). T3 passes a user agent built from its pinned version so the headless shell doesn't say `HeadlessChrome`. A headed browser already reports a normal one. The switch would claim the wrong version whenever the two differ, and it makes Chromium blank the full version list, architecture and bitness in the client hints. T3 also overrides the user agent and client hints of each tab's main page over the DevTools protocol, which the shim can't change; dropping the switch corrects what that override doesn't reach, such as cross-site frames and service workers.
 4. **Throwaway contexts** (incognito and isolated tabs). Playwright passes `--no-startup-window` for these, and the shim simply `exec`s the browser.
 5. **Persistent profiles** (the Default profile and named profiles). T3 calls `launchPersistentContext`. It then closes every page the browser started with, before opening its own tab. A headless shell survives that, but a headed browser quits when its last window closes, and T3's next step fails with `browserContext.newPage: Target page, context or browser has been closed`. `--keep-alive-for-test` doesn't prevent this. So the shim:
    - starts the browser with `--no-startup-window`, which keeps it running with no windows;
@@ -77,6 +77,8 @@ T3 downloads a new pinned shell into a staging directory, then renames it into `
 
 T3 usually launches a freshly downloaded shell before the watcher acts. So whenever `install` shims a binary for the first time, it also stops any running headless browser started from that binary. T3 relaunches it, through the shim, on the next tab.
 
+Stopping a headed browser closes its tabs and loses session cookies, so `install` does that only when the saved settings, the shim or the loaded brand extension changed. Otherwise a T3 update leaves it running. A browser that fell back to the headless shell is stopped once the display is up.
+
 The path unit watches `linux64`; on ARM64 hosts, change it to `linux-arm64`. It also assumes T3's home is `~/.t3`. If yours differs, edit the unit, and set `T3CODE_HOME` when you run `t3-headed-browser` by hand.
 
 ## Configuration
@@ -93,7 +95,7 @@ The path unit watches `linux64`; on ARM64 hosts, change it to `linux-arm64`. It 
 
 Point `--browser` at the real binary, such as `/opt/google/chrome/chrome` or `/opt/brave.com/brave/brave`, rather than at a launcher script in `/usr/bin`. The shim then watches the browser's own PID. A launcher that runs the browser as a child process still works. Snap-packaged browsers are untested.
 
-After changing the configuration, run `t3-headed-browser install` again. Shims that are already installed are rewritten in place.
+After changing the configuration, run `t3-headed-browser install` again. Shims that are already installed are rewritten in place, and a running browser is stopped if anything changed, so the next tab uses the new settings.
 
 ## Troubleshooting
 

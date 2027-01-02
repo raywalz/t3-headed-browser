@@ -92,8 +92,11 @@ check "HTML previews (--headless=new) run the original shell" 'grep -qx "REAL --
 run_shim --headless --no-startup-window --disable-blink-features=AutomationControlled
 check "WebAuthn is merged into Playwright's disabled blink features" 'grep -q "^BROWSER DISPLAY=:99 --no-startup-window --disable-blink-features=AutomationControlled,WebAuth --disable-extensions-except=$ext --load-extension=$ext$" "$log"'
 
-T3_HEADED_BROWSER_DISPLAY=:42 run_shim --headless --no-startup-window
-check "missing display falls back to the original shell" 'grep -qx "REAL --headless --no-startup-window" "$log"'
+run_shim --headless --no-startup-window "--user-agent=Mozilla/5.0 (X11; Linux x86_64) Chrome/154.0.0.0" --mute-audio
+check "T3's user agent is dropped for the headed browser" 'grep -q "^BROWSER DISPLAY=:99 --no-startup-window --mute-audio " "$log" && ! grep -q -- --user-agent "$log"'
+
+T3_HEADED_BROWSER_DISPLAY=:42 run_shim --headless --no-startup-window --user-agent=UA
+check "missing display falls back to the original shell, user agent included" 'grep -qx "REAL --headless --no-startup-window --user-agent=UA" "$log"'
 
 T3_HEADED_BROWSER="$work/missing" run_shim --headless --no-startup-window
 check "missing browser falls back to the original shell" 'grep -qx "REAL --headless --no-startup-window" "$log"'
@@ -121,7 +124,7 @@ else
   check "inaccessible render node keeps the software flags" 'grep -q "^BROWSER DISPLAY=:99 --no-startup-window --disable-gpu --enable-unsafe-swiftshader --disable-blink-features=WebAuth --disable-extensions-except=$ext --load-extension=$ext$" "$log"'
 fi
 chmod 644 "$work/dri/renderD128"
-T3_HEADED_BROWSER_GPU= run_shim --headless --no-startup-window --disable-gpu
+T3_HEADED_BROWSER_GPU='' run_shim --headless --no-startup-window --disable-gpu
 check "an empty T3_HEADED_BROWSER_GPU turns the gpu off" 'grep -q "^BROWSER DISPLAY=:99 --no-startup-window --disable-gpu --disable-blink-features=WebAuth --disable-extensions-except=$ext --load-extension=$ext$" "$log"'
 check "install rejects a missing render node" '! "$tool" install --gpu="$work/dri/nope" 2>/dev/null'
 "$tool" install --no-gpu >/dev/null 2>&1
@@ -143,7 +146,7 @@ run_shim --headless --no-startup-window --disable-gpu
 check "virtual authenticator keeps WebAuthn and opens a DevTools port" 'grep -q "^BROWSER DISPLAY=:99 --no-startup-window --disable-gpu --remote-debugging-port=0 --disable-extensions-except=$ext --load-extension=$ext$" "$log"'
 run_shim --headless --no-startup-window --disable-blink-features=AutomationControlled
 check "virtual authenticator leaves Playwright's blink features alone" 'grep -q "^BROWSER DISPLAY=:99 --no-startup-window --disable-blink-features=AutomationControlled --remote-debugging-port=0 --disable-extensions-except=$ext --load-extension=$ext$" "$log"'
-T3_HEADED_BROWSER_AUTHENTICATOR= run_shim --headless --no-startup-window
+T3_HEADED_BROWSER_AUTHENTICATOR='' run_shim --headless --no-startup-window
 check "an empty T3_HEADED_BROWSER_AUTHENTICATOR turns it off" 'grep -q "^BROWSER DISPLAY=:99 --no-startup-window --disable-blink-features=WebAuth --disable-extensions-except=$ext --load-extension=$ext$" "$log"'
 "$tool" install --no-virtual-authenticator >/dev/null 2>&1
 check "install --no-virtual-authenticator turns it off" 'grep -qx "authenticator=" "$XDG_CONFIG_HOME/t3-headed-browser/config" && [[ $("$tool" status) == *"webauthn: off"* ]]'
@@ -160,7 +163,38 @@ check "a changed configuration stops the running browser" '[[ $out == *"stopped 
 live=$!
 sleep 0.3
 out=$("$tool" install --brand brave 2>&1)
-check "install also restarts on an unchanged shim" '[[ $out == *"stopped browser"* ]] && ! kill -0 "$live" 2>/dev/null'
+check "install leaves the browser running when nothing changed" '[[ $out != *"stopped browser"* ]] && kill -0 "$live" 2>/dev/null'
+# A T3 update brings a new shell, which T3 may already run headless.
+update_dir="$T3CODE_HOME/tools/chrome-headless-shell/linux64/154.5.0.0"
+mkdir -p "$update_dir" && cp "$(command -v sleep)" "$update_dir/chrome-headless-shell"
+"$update_dir/chrome-headless-shell" 20 &
+headless=$!
+sleep 0.1
+out=$("$tool" install 2>&1)
+check "a new T3 shell stops only the headless browser it started" '[[ $out == *"stopped browser $headless;"* ]] && ! kill -0 "$headless" 2>/dev/null && kill -0 "$live" 2>/dev/null'
+kill "$live" 2>/dev/null
+"$update_dir/chrome-headless-shell.real" 20 &
+headless=$!
+sleep 0.1
+out=$("$tool" install 2>&1)
+check "a fallback shell keeps running while the display is down" '[[ $out != *"stopped browser"* ]] && kill -0 "$headless" 2>/dev/null'
+x11_up
+out=$("$tool" install 2>&1)
+check "a fallback shell is stopped once the display is up" '[[ $out == *"stopped browser $headless;"* ]] && ! kill -0 "$headless" 2>/dev/null'
+x11_down
+rm -rf "$update_dir"
+"$browser" --no-startup-window --user-data-dir="$prof" >/dev/null 2>&1 &
+live=$!
+sleep 0.3
+# Like a sandboxed helper of the user's own browser: its exe can't be read.
+python3 -c 'import ctypes, time; ctypes.CDLL(None).prctl(4, 0); time.sleep(20)' chrome-headless-shell &
+hidden=$!
+sleep 0.3
+echo "# older shim" >>"$shell"
+out=$("$tool" install 2>&1)
+check "a process with an unreadable exe is left alone" 'kill -0 "$hidden" 2>/dev/null && ! readlink "/proc/$hidden/exe" >/dev/null 2>&1'
+kill "$hidden" 2>/dev/null
+check "a changed shim stops the running browser" '[[ $out == *"stopped browser"* ]] && ! kill -0 "$live" 2>/dev/null && ! grep -q "older shim" "$shell"'
 kill "$live" 2>/dev/null
 "$tool" install --brand chrome >/dev/null 2>&1
 
